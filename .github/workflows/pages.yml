@@ -1,0 +1,44 @@
+# Builds the site as GitHub Pages always did, adds Napkin's page at /napkin/, and puts it up.
+# Napkin's page is a file of the release "web-page" in wweatherall/Napkin, so its big files never enter this repo's history.
+# Napkin's tools/PUBLISH_THE_WEB_PAGE.py starts this after a new page is uploaded.
+name: Site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./
+          destination: ./_built
+      - name: Add Napkin's page
+        run: |
+          code=$(curl -sSL --retry 3 -o page.tar.gz -w '%{http_code}' https://github.com/wweatherall/Napkin/releases/download/web-page/napkin-page.tar.gz)
+          if [ "$code" = 404 ]; then echo "No Napkin page yet: the site goes up without it"; exit 0; fi
+          [ "$code" = 200 ] || { echo "Couldn't get Napkin's page ($code): the site stays as it is"; exit 1; }
+          sudo mkdir -p _built/napkin
+          sudo tar -xzf page.tar.gz -C _built/napkin
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_built
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.up.outputs.page_url }}
+    steps:
+      - id: up
+        uses: actions/deploy-pages@v4
