@@ -1,0 +1,106 @@
+"""Hide and unhide (T28, I37): SketchUp-style hiding, kept as a board property so it is undoable and saved.
+
+Auto-discovered `VisibilityActions`: FreeCAD's undo restores `SSHidden` but not `Visibility`, so ops never set a
+board's `Visibility` directly; `Session.sync` calls `show_as_hidden()` after every change."""
+from board_kinds import (is_board, is_component, is_deleted, is_outside_feature, is_row_host, linear_row_of, outside_base,
+                         outside_tip, row_answers)
+from naming import shape_chain
+
+CONTRACT = {
+    "type": "hide",
+    "fields": {
+        "targets": {"required": True, "kind": "[string]"},
+        "hidden": {"required": False, "kind": "bool", "default": True},
+    },
+    "refers_to": ["targets"],
+    "creates": ["id"],
+    "tool": "viewport/selection.gd",
+}
+
+
+class VisibilityActions:
+    """Part of Model (model.py): works through self on the FreeCAD document.
+
+    A hidden board has SSHidden = True. FreeCAD's undo takes SSHidden back but not Visibility (FreeCAD doesn't
+    record Visibility in its transactions), so Visibility is never set by an op: show_as_hidden() works it out
+    from SSHidden after every sync, and the saved file then shows exactly the boards that aren't hidden."""
+
+    def op_hide(self, op):
+        hidden = bool(op.get("hidden", True))
+        for t in op["targets"]:
+            self.body(t).SSHidden = hidden
+        return list(op["targets"])
+
+    def sync_draft_visibility(self):
+        """Sync each Draft Link Array's VisibilityList from SSMembers inside the current transaction (H317). Draft makes
+        its link arrays as Part::FeaturePython, which FreeCAD finds by type without walking the document (H468)."""
+        for obj in self.doc.findObjects(Type="Part::FeaturePython"):
+            if not row_answers(obj).is_link_array:
+                continue
+            slots = self.draft_active_slots(obj)
+            old_vis = list(getattr(obj, "VisibilityList", ()))
+            for slot_idx, entry in slots:
+                if "parts" in entry:
+                    vis = (not entry.get("external") and not entry.get("deleted") and not entry.get("solid_consumed")
+                           and any(not p.get("hidden") and not p.get("deleted") and not p.get("solid_consumed") for p in entry["parts"]))
+                else:
+                    vis = not entry.get("hidden") and not entry.get("external") and not entry.get("deleted") and not entry.get("solid_consumed")
+                prev = old_vis[slot_idx] if slot_idx < len(old_vis) else True
+                if prev != vis:
+                    try:
+                        obj.setElementVisible(str(slot_idx), vis)
+                    except Exception:
+                        pass
+
+    def show_as_hidden(self):
+        """Each board's Visibility from SSHidden (a board without it is shown). Never mutates transactional properties."""
+        for obj in self.doc.Objects:
+            if is_board(obj) or is_deleted(obj):
+                want = is_board(obj) and not bool(getattr(obj, "SSHidden", False))
+                tip = outside_tip(obj)
+                scope = getattr(obj, "SSOutsideScope", None)
+                self.show_outside_result(obj, tip, want and (scope is None or not row_answers(scope).piece_stacks))
+            elif is_component(obj):
+                tip = outside_tip(obj)
+                if tip is not None:
+                    self.show_outside_result(obj, tip, any(
+                        not o.SSHidden for o in self.assembly_members(obj)))
+                elif obj.getParentGeoFeatureGroup() is None:
+                    obj.Visibility = True
+            elif is_row_host(obj):
+                lp = linear_row_of(obj)
+                if lp is not None:
+                    any_vis = any(not e.get("hidden") and not e.get("deleted") and not e.get("solid_consumed") and not e.get("external")
+                                  for _, e in self.draft_active_slots(lp))
+                    self.show_outside_result(obj, outside_tip(lp), any_vis)
+            elif row_answers(obj).is_link_array:
+                base = getattr(obj, "Base", None)
+                if base is not None and base.Visibility:
+                    base.Visibility = False
+                slots = self.draft_active_slots(obj)
+                any_vis = any(
+                    (not e.get("external") and not e.get("deleted") and not e.get("solid_consumed")
+                     and (any(not p.get("hidden") and not p.get("deleted") and not p.get("solid_consumed") for p in e["parts"])
+                          if "parts" in e else not e.get("hidden")))
+                    for _, e in slots
+                )
+                self.show_outside_result(obj, outside_tip(obj), any_vis)
+        # A Body's current solid alone among its shape steps: undoing a step forward (T312) leaves the later one shown.
+        # (Outside features are shown above, by show_outside_result.)
+        for body in (o for o in self.doc.Objects if o.TypeId == "PartDesign::Body" and o.Tip is not None):
+            chain = shape_chain(body)
+            if body.Tip not in chain:
+                continue
+            for feat in chain:
+                if not is_outside_feature(feat) and feat.Visibility != (feat == body.Tip):
+                    feat.Visibility = feat == body.Tip
+
+    def show_outside_result(self, source, tip, visible):
+        want = visible and tip is None
+        if source.Visibility != want:
+            source.Visibility = want
+        while is_outside_feature(tip):
+            if tip.Visibility != visible:
+                tip.Visibility = visible
+            visible = False
+            tip = outside_base(tip)

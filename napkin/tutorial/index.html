@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!-- The page Napkin runs in (docs/web-preview.md). Godot fills in the $GODOT names; tools/BUILD_THE_WEB_PAGE.sh the FILES. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>Napkin</title>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dce4eb; color: #2f343a; font: 15px/1.5 system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  canvas:focus { outline: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; background: #dce4eb; }
+  h1 { margin: 0; font-size: 34px; font-weight: 600; }
+  p { margin: 0; max-width: 26em; }
+  progress { width: min(320px, 80vw); height: 8px; accent-color: #3a6ea5; }
+  a { color: #2b5a8c; }
+  #freecad { position: fixed; right: 14px; bottom: 44px; padding: 8px 12px; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #0004; font-size: 13px; }
+  #freecad progress { display: block; width: 190px; margin-top: 4px; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) {
+    body, #loading { background: #23282d; color: #e4e7ea; }
+    a { color: #8fbce8; }
+    #freecad { background: #353b42; }
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="loading">
+  <h1>Napkin</h1>
+  <p id="says" role="status">Loading…</p>
+  <progress id="bar"></progress>
+  <p>Draw boards and pull them into shape. This is a preview: nothing is saved, and closing the page clears it.</p>
+  <p><a href="about.html">What it's made of</a></p>
+</div>
+<div id="freecad" role="status" hidden><span></span><progress></progress></div>
+<script src="../index.js"></script>
+<script src="napkin_worker.js"></script>
+<script>
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"../index","mainPack":"index.pck","experimentalVK":false,"fileSizes":{"index.pck":1524312,"../index.wasm":37685705},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const FILES = {"preferences.gd": 32698, "materials/textures/Wood017.jpg": 116402, "materials/textures/Wood022.jpg": 220870, "materials/textures/Wood023.jpg": 147822, "materials/textures/Wood026.jpg": 185032, "materials/textures/Wood048.jpg": 241926, "materials/textures/Wood050.jpg": 234455, "materials/textures/Wood052.jpg": 253436, "materials/textures/Wood058.jpg": 267317, "materials/textures/Wood068.jpg": 288495, "materials/textures/Wood092.jpg": 137498, "materials/textures/Wood095.jpg": 76285, "materials/textures/Wood096.jpg": 142473, "materials/textures/basswood_end.jpg": 17238, "materials/textures/black-cherry_end.jpg": 13561, "materials/textures/black-walnut_end.jpg": 9137, "materials/textures/douglas-fir_end.jpg": 18124, "materials/textures/eastern-white-pine_end.jpg": 20024, "materials/textures/hard-maple_end.jpg": 17031, "materials/textures/poplar_end.jpg": 14886, "materials/textures/red-oak_end.jpg": 23125, "materials/textures/southern-yellow-pine_end.jpg": 16646, "materials/textures/white-ash_end.jpg": 20911, "materials/textures/white-oak_end.jpg": 23288, "materials/textures/yellow-birch_end.jpg": 16155};          // what the desktop app finds in its Resources folder: {name: bytes}
+const SIZES = Object.fromEntries(Object.entries(FILES).map(([name, size]) => ["resources/" + name, size]));
+const $ = (id) => document.getElementById(id);
+const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+
+function stop(why) {
+  $("bar").hidden = true;
+  $("says").textContent = why;
+}
+
+function freecad(news) {
+  const box = $("freecad"), bar = box.querySelector("progress"), says = box.querySelector("span");
+  box.hidden = !!news.ready;
+  bar.hidden = !!news.error;
+  if (news.error) says.textContent = "FreeCAD couldn't start: " + news.error + ". You can draw, but boards stay drafts.";
+  else if (news.total) { bar.max = news.total; bar.value = news.loaded; says.textContent = `Loading FreeCAD: ${mb(news.loaded)} of ${mb(news.total)} MB`; }
+  else says.textContent = "Starting FreeCAD…";
+}
+
+function loading(now, all) {
+  if (!all) return;
+  $("bar").max = all; $("bar").value = now;
+  $("says").textContent = now < all ? `Loading: ${mb(now)} of ${mb(all)} MB` : "Starting…";
+}
+
+// The Pips walker game (a spike): any address with "pips" or "tutorial" in it, such as .../napkin/tutorial/ or ...?pips
+const PIPS = /pips|tutorial/i.test(location.pathname + location.search + location.hash);
+if (PIPS) document.title = "Pips: a Napkin game";
+// Napkin's own program downloads first and FreeCAD after it, so they don't share a slow connection.
+const missing = Engine.getMissingFeatures({ threads: false });
+if (missing.length) stop("This browser can't run Napkin. It's missing: " + missing.join(", "));
+else {
+  const engine = new Engine({ ...CONFIG, fileSizes: { ...CONFIG.fileSizes, ...SIZES },
+    args: ["--", "--play", "--model=/tmp/napkin/Untitled.FCStd", "--out=/tmp/napkin/out"].concat(PIPS ? ["--pips"] : []), onProgress: loading });
+  // Napkin runs in "/", so the "../Resources" it looks in beside its program is /Resources here (ModelFiles._beside_project)
+  Promise.all(Object.keys(FILES).map((name) => engine.preloadFile("resources/" + name, "/Resources/" + name)))
+    .then(() => engine.init("../index"))
+    .then(() => { napkinWorker.start("freecad/start.js", freecad); freecad({}); return engine.startGame(); })
+    .then(() => { $("loading").hidden = true; $("canvas").focus(); }, (err) => { console.error(err); stop("Napkin couldn't start: " + (err.message || err)); });
+}
+</script>
+</body>
+</html>
+
