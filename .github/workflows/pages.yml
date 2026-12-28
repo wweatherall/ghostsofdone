@@ -29,6 +29,15 @@ jobs:
           [ "$code" = 200 ] || { echo "Couldn't get Napkin's page ($code): the site stays as it is"; exit 1; }
           sudo mkdir -p _built/napkin
           sudo tar -xzf page.tar.gz -C _built/napkin
+      # A lighter Pips to try at /napkin/tutorial-light/. Its file is on a branch of its own, so it never enters main's history.
+      # If it's missing, the site goes up without it.
+      - name: Add the lighter Pips
+        continue-on-error: true
+        run: |
+          git fetch --depth 1 origin claude/pips-memory-w4zcp1
+          git show FETCH_HEAD:napkin-light/pips-light.tar.gz > light.tar.gz
+          sudo mkdir -p _built/napkin/tutorial-light
+          sudo tar -xzf light.tar.gz -C _built/napkin/tutorial-light
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./_built
