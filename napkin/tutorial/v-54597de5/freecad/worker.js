@@ -10,7 +10,7 @@
 // "<one JSON reply>\n" for each reply. Errors starting up arrive as {error: "..."}.
 // Optional: ?watch=/out on this script's URL adds a folder to send files from (requests' outdir and the model's
 // folder are watched automatically).
-const here = new URL('../../freecad/', self.location.href).href;   // the live /napkin/ page's FreeCAD (Pips)
+const here = new URL('../../../freecad/', self.location.href).href;   // the live /napkin/ page's FreeCAD (Pips)
 const napkin = new URL('../worker/', self.location.href).href;
 const params = new URL(self.location.href).searchParams;
 self.Module = {
